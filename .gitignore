@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+env/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Model weights & medical data (never commit large weights or DICOM data)
+*.pt
+*.pth
+*.onnx
+*.ckpt
+*.dcm
+*.nii
+*.nii.gz
+weights/
+data/
+
+# Local notes / non-repo drafts
+AGENTS.md
+pbl67.json
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
