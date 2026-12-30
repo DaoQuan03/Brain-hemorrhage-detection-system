@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PBL6 AI Server — Hỗ trợ nhận diện &amp; khoanh vùng xuất huyết não (ICH)</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-badge">AI</div>
+      <div>
+        <h1>PBL6 — ICH AI Inference Server</h1>
+        <p class="subtitle">Phân tích toàn ca CT DICOM • Chỉ điểm lát cắt nguy cơ • Khoanh vùng CAM hỗ trợ</p>
+      </div>
+    </div>
+    <div class="status-group" id="healthBar">
+      <span class="pill pill-loading" id="statusPill">Đang kiểm tra máy chủ...</span>
+      <span class="pill pill-neutral" id="devicePill">Thiết bị: --</span>
+      <span class="pill pill-neutral" id="modelPill">Model: --</span>
+      <a class="btn-link" href="/docs" target="_blank" rel="noopener">Swagger /docs</a>
+    </div>
+  </header>
+
+  <div class="disclaimer">
+    <strong>Lưu ý y khoa:</strong> Kết quả AI và vùng khoanh vùng CAM chỉ mang tính <strong>hỗ trợ sàng lọc</strong>, không thay thế chẩn đoán xác định. Bác sĩ là người kiểm tra và quyết định cuối cùng.
+  </div>
+
+  <main class="layout">
+    <!-- Cột trái: Upload cả ca (40+ lát) & cấu hình -->
+    <section class="card panel-upload">
+      <h2>1. Tải lên toàn bộ ca CT (40+ lát cắt)</h2>
+
+      <div class="form-row">
+        <label for="caseIdInput">Mã ca chụp (<code>case_id</code>)</label>
+        <input type="text" id="caseIdInput" value="c_demo_001" placeholder="Ví dụ: c_000123" />
+      </div>
+
+      <div class="form-row">
+        <label for="apiKeyInput">X-API-Key (nếu máy chủ có bật bảo mật)</label>
+        <input type="password" id="apiKeyInput" placeholder="Để trống nếu đang chạy dev" />
+      </div>
+
+      <div class="dropzone" id="dropzone">
+        <input type="file" id="fileInput" multiple accept=".dcm,application/dicom" hidden />
+        <input type="file" id="folderInput" webkitdirectory directory multiple hidden />
+        <div class="dropzone-icon">🩻</div>
+        <p class="dropzone-title">Kéo thả cả ca <code>.dcm</code> vào đây hoặc chọn bên dưới</p>
+        <p class="dropzone-hint">Hỗ trợ chọn nguyên thư mục 1 ca (30–60 lát cắt). Hệ thống tự lọc chuỗi Plain Axial và sắp xếp theo trục Z.</p>
+        <div class="upload-btn-group">
+          <button type="button" class="btn btn-secondary" id="selectFilesBtn">Chọn nhiều file .dcm</button>
+          <button type="button" class="btn btn-secondary" id="selectFolderBtn">Chọn cả thư mục ca</button>
+        </div>
+      </div>
+
+      <div class="file-summary hidden" id="fileSummary">
+        <div class="file-summary-header">
+          <span id="fileCountText">0 file đã chọn</span>
+          <button type="button" class="btn-text" id="clearFilesBtn">Xóa danh sách</button>
+        </div>
+        <ul class="file-list" id="fileList"></ul>
+      </div>
+
+      <div class="actions">
+        <button type="button" class="btn btn-primary" id="runBtn" disabled>
+          Chạy phân tích toàn ca AI
+        </button>
+      </div>
+
+      <div class="alert alert-error hidden" id="errorBox"></div>
+      <div class="loading-box hidden" id="loadingBox">
+        <div class="spinner"></div>
+        <span>Đang đọc toàn ca DICOM (HU 512×512), chạy Stage 1 + Stage 2 Ensemble &amp; tạo khoanh vùng CAM...</span>
+      </div>
+    </section>
+
+    <!-- Cột phải: Nhận xét toàn ca + Biểu đồ 40 lát + Duyệt lát & Lưới toàn ca -->
+    <section class="card panel-results">
+      <div class="panel-header">
+        <h2>2. Kết quả phân tích &amp; Khoanh vùng toàn ca</h2>
+        <span class="meta-badge hidden" id="inferenceMeta"></span>
+      </div>
+
+      <!-- Trạng thái rỗng -->
+      <div class="empty-state" id="emptyState">
+        <div class="empty-icon">🧠</div>
+        <p>Chưa có kết quả phân tích.</p>
+        <p class="empty-sub">Hãy chọn nguyên thư mục hoặc nhiều file CT <code>.dcm</code> của 1 ca ở cột bên trái và bấm <strong>Chạy phân tích toàn ca AI</strong>.</p>
+      </div>
+
+      <!-- Nội dung kết quả -->
+      <div class="results-content hidden" id="resultsContent">
+        <div class="warnings-box hidden" id="warningsBox"></div>
+
+        <!-- Nhận xét tổng hợp toàn ca -->
+        <div class="summary-card" id="summaryCard">
+          <div class="summary-top">
+            <span class="summary-badge" id="summaryBadge">--</span>
+            <span class="summary-stats" id="summaryStats"></span>
+          </div>
+          <p class="summary-note" id="summaryNote"></p>
+        </div>
+
+        <!-- Điểm tổng hợp toàn ca (6 nhãn) -->
+        <div class="section-block">
+          <h3>Kết quả tổng hợp toàn ca (<code>case_scores</code>)</h3>
+          <div class="prob-grid" id="caseScoresGrid"></div>
+        </div>
+
+        <!-- Biểu đồ nguy cơ dọc toàn bộ các lát cắt (trục Z) -->
+        <div class="section-block">
+          <div class="viewer-header">
+            <h3>Phân bố nguy cơ theo trục Z của toàn ca (bấm vào cột để nhảy tới lát cắt)</h3>
+            <span class="legend-inline">
+              <span class="dot dot-danger"></span> Nghi ngờ
+              <span class="dot dot-warn"></span> Theo dõi
+              <span class="dot dot-ok"></span> Thấp
+            </span>
+          </div>
+          <div class="z-chart-wrap" id="zChartWrap"></div>
+        </div>
+
+        <!-- Danh sách các lát cắt có nguy cơ xuất huyết -->
+        <div class="section-block" id="suspiciousSection">
+          <div class="viewer-header">
+            <h3>Các lát cắt có nguy cơ xuất huyết (<span id="suspCountLabel">0</span> lát)</h3>
+            <button type="button" class="btn-nav btn-accent hidden" id="nextSuspBtn">Nhảy tới lát nguy cơ tiếp theo ⚠</button>
+          </div>
+          <div class="suspicious-list" id="suspiciousList"></div>
+        </div>
+
+        <!-- Chuyển đổi chế độ xem: Duyệt từng lát vs Xem lưới toàn bộ ca -->
+        <div class="section-block viewer-block">
+          <div class="view-tabs">
+            <button type="button" class="tab-btn active" id="tabSingleBtn">🔍 Duyệt từng lát &amp; Khoanh vùng CAM</button>
+            <button type="button" class="tab-btn" id="tabGridBtn">🧩 Xem lưới ảnh toàn ca (<span id="gridTotalCount">0</span> lát)</button>
+          </div>
+
+          <!-- TAB 1: PACS Viewer từng lát cắt -->
+          <div id="singleViewPane">
+            <div class="viewer-header">
+              <span class="slice-badge" id="sliceInfoBadge">Lát cắt 0 / 0</span>
+              <label class="toggle-cam" id="camToggleWrap">
+                <input type="checkbox" id="camToggle" checked />
+                <span>Hiện khoanh vùng AI (CAM Heatmap)</span>
+              </label>
+            </div>
+
+            <div class="viewer-body">
+              <div class="ct-preview-wrap" id="ctViewerBox">
+                <img id="slicePreviewImg" class="ct-preview hidden" alt="Ảnh CT xem trước" />
+                <div id="slicePreviewPlaceholder" class="ct-placeholder">
+                  Không có ảnh xem trước
+                </div>
+
+                <div class="slider-controls">
+                  <button type="button" class="btn-nav" id="prevSliceBtn" title="Lát cắt trước (←)">◀ Trước</button>
+                  <input type="range" id="sliceSlider" min="0" max="0" step="1" value="0" />
+                  <button type="button" class="btn-nav" id="nextSliceBtn" title="Lát cắt sau (→)">Sau ▶</button>
+                </div>
+                <p class="slider-hint" id="sliderHint"></p>
+              </div>
+
+              <div class="slice-probs-wrap">
+                <div class="slice-meta-list" id="sliceMetaList"></div>
+                <div class="cam-caption hidden" id="camCaption">
+                  🎯 Viền vàng/vùng nhiệt màu hiển thị khu vực AI tập trung nhiều nhất (CAM hỗ trợ, không phải phân đoạn giải phẫu).
+                </div>
+                <div class="prob-grid compact" id="sliceProbsGrid"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 2: Lưới ảnh chụp não toàn ca -->
+          <div id="gridViewPane" class="hidden">
+            <div class="grid-toolbar">
+              <div class="filter-group">
+                <button type="button" class="btn-nav active-filter" id="filterAllBtn">Tất cả lát cắt</button>
+                <button type="button" class="btn-nav" id="filterSuspBtn">Chỉ lát có nguy cơ ⚠</button>
+              </div>
+              <span class="slider-hint">Bấm vào bất kỳ lát cắt nào để mở phóng to &amp; xem chi tiết</span>
+            </div>
+            <div class="case-grid" id="caseGrid"></div>
+          </div>
+        </div>
+
+        <details class="json-details">
+          <summary>Xem JSON phản hồi thô (Hợp đồng Backend ↔ AI Server v1.0)</summary>
+          <pre id="rawJsonPre"></pre>
+        </details>
+      </div>
+
+      <!-- Nhật ký kết nối trực tiếp Backend <-> AI Server -->
+      <details class="json-details log-drawer" id="logDrawer">
+        <summary>📡 Nhật ký kết nối trực tiếp Backend ↔ AI Server (thành công / lỗi)</summary>
+        <div class="log-toolbar">
+          <button type="button" class="btn-nav" id="refreshLogsBtn">↻ Tải lại log</button>
+          <label class="log-auto-lbl">
+            <input type="checkbox" id="autoRefreshLogs" /> Tự động cập nhật mỗi 3 giây
+          </label>
+          <span class="slider-hint" id="logStatusText">Nhập X-API-Key bên trái rồi bấm Tải lại log</span>
+        </div>
+        <div class="log-table-wrap">
+          <table class="log-table">
+            <thead>
+              <tr>
+                <th>Thời gian</th>
+                <th>Kết quả</th>
+                <th>HTTP</th>
+                <th>Endpoint</th>
+                <th>Case ID</th>
+                <th>Thời gian xử lý</th>
+                <th>Chi tiết</th>
+              </tr>
+            </thead>
+            <tbody id="logTableBody">
+              <tr><td colspan="7" style="text-align:center;color:#94a3b8;">Chưa tải log.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
