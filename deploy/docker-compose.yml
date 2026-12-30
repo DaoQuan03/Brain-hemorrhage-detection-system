@@ -1,0 +1,25 @@
+services:
+  ai-server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: pbl6-ich-ai-server
+    restart: unless-stopped
+    ports:
+      - "${AI_PORT:-8000}:8000"
+    env_file:
+      - ../.env
+    environment:
+      - MODEL_PATH=/app/weights/rsna_ich_full512_ens_deploy.pt
+    volumes:
+      # Mount file trọng số model từ máy host để dễ nâng cấp version mới
+      - ../rsna_ich_full512_ens_deploy.pt:/app/weights/rsna_ich_full512_ens_deploy.pt:ro
+    # Nếu triển khai trên máy chủ có NVIDIA GPU (đã cài nvidia-container-toolkit),
+    # bỏ comment khối deploy bên dưới:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
